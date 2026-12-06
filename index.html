@@ -627,8 +627,10 @@
     }
 
     function getNextDueDate(currentDateStr, recurringType) {
-        let d = currentDateStr ? new Date(currentDateStr) : new Date();
+        // פענוח YYYY-MM-DD כחצות בשעון מקומי (ולא UTC)
+        let d = currentDateStr ? new Date(currentDateStr + 'T00:00:00') : new Date();
         if (isNaN(d.getTime())) d = new Date();
+        d.setHours(0, 0, 0, 0);
 
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -647,7 +649,7 @@
             }
         } while (d < today);
 
-        return d.toISOString().split('T')[0];
+        return d.toLocaleDateString('sv-SE');
     }
 
     function isTaskUrgent(task) {
