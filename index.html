@@ -186,12 +186,14 @@
 
         .sync-status { font-size: 12px; color: #676879; margin-top: 5px; }
 
-        #lockScreen {
+        #loginScreen {
+            display: none;
             text-align: center; margin-top: 60px;
             background: white; padding: 30px 20px; border-radius: 12px;
             max-width: 380px; margin-left: auto; margin-right: auto;
             box-shadow: 0 4px 12px rgba(0,0,0,0.1);
         }
+        .btn-google { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; }
 
         .modal-overlay {
             position: fixed;
@@ -352,13 +354,12 @@
 </head>
 <body>
 
-<!-- מסך נעילה -->
-<div id="lockScreen">
+<!-- מסך התחברות -->
+<div id="loginScreen">
     <h2>🔒 לוח משימות פרטי</h2>
-    <p>הכנס סיסמה כדי לצפות במשימות:</p>
-    <input type="password" id="passInput" placeholder="הכנס סיסמה..." style="width: 100%; margin-bottom: 12px;" onkeypress="if(event.key==='Enter') checkPassword()"><br>
-    <button onclick="checkPassword()" style="width: 100%;">התחבר</button>
-    <p id="errorMsg" style="color: red; display: none; margin-top: 10px; font-size: 13px;">סיסמה שגויה!</p>
+    <p>התחבר עם חשבון Google כדי לצפות במשימות:</p>
+    <button id="googleSignInBtn" class="btn-google" onclick="signInWithGoogle()">התחבר עם Google</button>
+    <p id="errorMsg" style="color: red; display: none; margin-top: 10px; font-size: 13px;"></p>
 </div>
 
 <!-- המערכת הראשית -->
@@ -497,11 +498,6 @@
 </div>
 
 <script>
-    // ------------------------------------------------------------------
-    // 🔑 טביעת האצבע המוצפנת של הסיסמה (SHA-256 Hash)
-    // ------------------------------------------------------------------
-    const SECRET_HASH = "5fd3d02e559e23e4e07b92eb95f218168626938d85868264be5195ac8a6360df";
-
     let showUrgentOnly = false;
     let draggedTaskId = null;
     let db;
@@ -526,68 +522,87 @@
         appId: "1:723702298941:web:c594b0666949f683e5ad54"
     };
 
-    async function sha256(message) {
-        const msgBuffer = new TextEncoder().encode(message);
-        const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    firebase.initializeApp(firebaseConfig);
+    db = firebase.database();
+
+    let activeRefs = [];
+
+    function escapeHTML(value) {
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
-    async function checkPassword() {
-        const input = document.getElementById('passInput').value;
-        const inputHash = await sha256(input);
-        
-        if (inputHash === SECRET_HASH) {
-            sessionStorage.setItem('is_authenticated', 'true');
-            unlockApp();
-        } else {
-            document.getElementById('errorMsg').style.display = 'block';
-        }
+    function signInWithGoogle() {
+        const errorEl = document.getElementById('errorMsg');
+        errorEl.style.display = 'none';
+        const provider = new firebase.auth.GoogleAuthProvider();
+        firebase.auth().signInWithPopup(provider).catch((error) => {
+            console.error("שגיאה בהתחברות:", error.message);
+            errorEl.innerText = 'שגיאה בהתחברות: ' + error.message;
+            errorEl.style.display = 'block';
+        });
     }
 
-    function unlockApp() {
-        const lock = document.getElementById('lockScreen');
+    firebase.auth().onAuthStateChanged((user) => {
+        const login = document.getElementById('loginScreen');
         const app = document.getElementById('appContainer');
-        if (lock) lock.style.display = 'none';
-        if (app) app.style.display = 'block';
-        initFirebase();
+        if (user) {
+            login.style.display = 'none';
+            app.style.display = 'block';
+            startListening();
+        } else {
+            stopListening();
+            tasks = [];
+            categories = [];
+            app.style.display = 'none';
+            login.style.display = 'block';
+        }
+    });
+
+    function stopListening() {
+        activeRefs.forEach(ref => ref.off());
+        activeRefs = [];
     }
 
-    function initFirebase() {
-        if (!firebase.apps.length) {
-            firebase.initializeApp(firebaseConfig);
+    function setSynced() {
+        const syncStatusEl = document.getElementById('syncStatus');
+        if (syncStatusEl) {
+            syncStatusEl.innerText = '🟢 מסונכרן בזמן אמת בענן';
+            syncStatusEl.style.color = '#676879';
         }
-        db = firebase.database();
+    }
 
-        const authEmail = "lyongend@gmail.com";
-        const authPassword = "Lyon5800"; 
-
-        firebase.auth().signInWithEmailAndPassword(authEmail, authPassword)
-            .then(() => {
-                console.log("התחברות לענן הושלמה בהצלחה!");
-                startListening();
-            })
-            .catch((error) => {
-                console.error("שגיאה בהתחברות לענן:", error.message);
-                const syncStatusEl = document.getElementById('syncStatus');
-                if (syncStatusEl) {
-                    syncStatusEl.innerText = '🔴 שגיאת התחברות לענן';
-                    syncStatusEl.style.color = '#cf1322';
-                }
-                alert("שגיאה בהתחברות לענן: " + error.message);
-            });
+    function handleListenError(error) {
+        console.error("שגיאת קריאה מהענן:", error.message);
+        const syncStatusEl = document.getElementById('syncStatus');
+        if (syncStatusEl) {
+            syncStatusEl.innerText = '🔴 אין הרשאת גישה לנתונים';
+            syncStatusEl.style.color = '#cf1322';
+        }
     }
 
     function startListening() {
-        db.ref().on('value', (snapshot) => {
-            const data = snapshot.val() || {};
-            
-            categories = data.categories || defaultCategories;
-            if (!data.categories) {
-                db.ref('categories').set(defaultCategories);
-            }
+        stopListening();
+        const categoriesRef = db.ref('categories');
+        const tasksRef = db.ref('tasks');
+        activeRefs = [categoriesRef, tasksRef];
 
-            const tasksObj = data.tasks || {};
+        categoriesRef.on('value', (snapshot) => {
+            const data = snapshot.val();
+            categories = data || defaultCategories;
+            if (!data) {
+                categoriesRef.set(defaultCategories);
+            }
+            setSynced();
+            renderApp();
+        }, handleListenError);
+
+        tasksRef.on('value', (snapshot) => {
+            const tasksObj = snapshot.val() || {};
             // מנגנון הגנה: השלמת ערכי ברירת מחדל לכל משימה חיצונית שמגיעה ללא שדות מלאים
             tasks = Object.keys(tasksObj).map(key => {
                 const item = tasksObj[key] || {};
@@ -602,17 +617,13 @@
                 };
             });
 
-            const syncStatusEl = document.getElementById('syncStatus');
-            if (syncStatusEl) {
-                syncStatusEl.innerText = '🟢 מסונכרן בזמן אמת בענן';
-                syncStatusEl.style.color = '#676879';
-            }
+            setSynced();
             renderApp();
-        });
+        }, handleListenError);
     }
 
     function getTodayString() {
-        return new Date().toISOString().split('T')[0];
+        return new Date().toLocaleDateString('sv-SE');
     }
 
     function getNextDueDate(currentDateStr, recurringType) {
@@ -684,7 +695,7 @@
 
     function openAddTaskModal(preselectedCategory = null) {
         const select = document.getElementById('modalTaskCategory');
-        select.innerHTML = categories.map(c => `<option value="${c}" ${c === preselectedCategory ? 'selected' : ''}>${c}</option>`).join('');
+        select.innerHTML = categories.map(c => `<option value="${escapeHTML(c)}" ${c === preselectedCategory ? 'selected' : ''}>${escapeHTML(c)}</option>`).join('');
         
         document.getElementById('modalTaskTitle').value = '';
         document.getElementById('modalTaskPriority').value = 'בינונית';
@@ -732,7 +743,7 @@
         document.getElementById('editTaskTitle').value = task.title || '';
 
         const catSelect = document.getElementById('editTaskCategory');
-        catSelect.innerHTML = categories.map(c => `<option value="${c}" ${c === task.category ? 'selected' : ''}>${c}</option>`).join('');
+        catSelect.innerHTML = categories.map(c => `<option value="${escapeHTML(c)}" ${c === task.category ? 'selected' : ''}>${escapeHTML(c)}</option>`).join('');
 
         document.getElementById('editTaskPriority').value = task.priority || 'בינונית';
         document.getElementById('editTaskDueDate').value = task.dueDate || getTodayString();
@@ -812,17 +823,6 @@
         }
     }
 
-    function handleDragStart(e, taskId) {
-        draggedTaskId = taskId;
-        e.dataTransfer.setData('text/plain', taskId);
-        e.currentTarget.classList.add('dragging');
-    }
-
-    function handleDragEnd(e) {
-        e.currentTarget.classList.remove('dragging');
-        document.querySelectorAll('.group-container').forEach(el => el.classList.remove('drag-over'));
-    }
-
     function handleDragOver(e) {
         e.preventDefault();
         e.currentTarget.classList.add('drag-over');
@@ -853,7 +853,7 @@
         
         const currentFilter = filterCategory.value;
         filterCategory.innerHTML = '<option value="ALL">כל הקטגוריות</option>' + 
-            categories.map(c => `<option value="${c}" ${c === currentFilter ? 'selected' : ''}>${c}</option>`).join('');
+            categories.map(c => `<option value="${escapeHTML(c)}" ${c === currentFilter ? 'selected' : ''}>${escapeHTML(c)}</option>`).join('');
 
         const searchQuery = (document.getElementById('searchInput').value || '').toLowerCase();
         const board = document.getElementById('board');
@@ -887,10 +887,10 @@
             
             groupEl.innerHTML = `
                 <div class="group-header">
-                    <div>📂 ${category} (${categoryTasks.length})</div>
+                    <div>📂 ${escapeHTML(category)} (${categoryTasks.length})</div>
                     <div class="group-header-actions">
-                        <button class="btn-add-cat-task" onclick="openAddTaskModal('${category}')">+ משימה</button>
-                        <button class="btn-delete-cat" onclick="deleteCategory('${category}')">🗑️ מחק</button>
+                        <button class="btn-add-cat-task" data-action="add-task" data-category="${escapeHTML(category)}">+ משימה</button>
+                        <button class="btn-delete-cat" data-action="delete-category" data-category="${escapeHTML(category)}">🗑️ מחק</button>
                     </div>
                 </div>
                 <table>
@@ -923,22 +923,21 @@
                             const isRecurring = task.recurring && task.recurring !== 'none';
                             const recurringLabel = isRecurring ? recurringLabels[task.recurring] || '' : '';
 
+                            const safeId = escapeHTML(task.id);
                             return `
-                            <tr class="draggable-row" draggable="true" 
-                                ondragstart="handleDragStart(event, '${task.id}')"
-                                ondragend="handleDragEnd(event)">
+                            <tr class="draggable-row" draggable="true" data-task-id="${safeId}">
                                 <td>
                                     <div class="task-title-container">
                                         <span class="drag-handle" title="גרור כדי להעביר קטגוריה">⠿</span>
-                                        <div class="task-title" onclick="openEditTaskModal('${task.id}')">
-                                            <span>${task.title}</span>${isRecurring ? `<span class="recurring-badge" title="משימה מחזורית: ${recurringLabel}">🔁 ${recurringLabel}</span>` : ''}
+                                        <div class="task-title" data-action="edit-task" data-task-id="${safeId}">
+                                            <span>${escapeHTML(task.title)}</span>${isRecurring ? `<span class="recurring-badge" title="משימה מחזורית: ${recurringLabel}">🔁 ${recurringLabel}</span>` : ''}
                                             <span class="edit-icon">✏️</span>
                                         </div>
                                     </div>
                                 </td>
                                 <td data-label="סטטוס:" style="text-align: center;">
-                                    <select class="badge-select status-${(task.status || '').replace(/\s+/g, '-')}" 
-                                            onchange="handleStatusChange('${task.id}', this.value)">
+                                    <select class="badge-select status-${escapeHTML((task.status || '').replace(/\s+/g, '-'))}"
+                                            data-action="status" data-task-id="${safeId}">
                                         <option value="טרם התחיל" ${task.status === 'טרם התחיל' ? 'selected' : ''}>טרם התחיל</option>
                                         <option value="בעבודה" ${task.status === 'בעבודה' ? 'selected' : ''}>בעבודה</option>
                                         <option value="תקוע" ${task.status === 'תקוע' ? 'selected' : ''}>תקוע</option>
@@ -946,21 +945,21 @@
                                     </select>
                                 </td>
                                 <td data-label="עדיפות:" style="text-align: center;">
-                                    <select class="badge-select priority-${task.priority}" 
-                                            onchange="updateTaskField('${task.id}', 'priority', this.value)">
+                                    <select class="badge-select priority-${escapeHTML(task.priority)}"
+                                            data-action="field" data-field="priority" data-task-id="${safeId}">
                                         <option value="נמוכה" ${task.priority === 'נמוכה' ? 'selected' : ''}>נמוכה</option>
                                         <option value="בינונית" ${task.priority === 'בינונית' ? 'selected' : ''}>בינונית</option>
                                         <option value="גבוהה" ${task.priority === 'גבוהה' ? 'selected' : ''}>גבוהה</option>
                                     </select>
                                 </td>
                                 <td data-label="תאריך יעד:">
-                                    <input type="date" value="${task.dueDate}" class="${dateClass}"
-                                           onchange="updateTaskField('${task.id}', 'dueDate', this.value)">
+                                    <input type="date" value="${escapeHTML(task.dueDate)}" class="${dateClass}"
+                                           data-action="field" data-field="dueDate" data-task-id="${safeId}">
                                     ${dateNotice}
                                 </td>
                                 <td data-label="חזרתיות:" style="text-align: center;">
                                     <select class="recurring-select-inline" style="padding: 4px; font-size: 12px; border-radius: 4px;"
-                                            onchange="updateTaskField('${task.id}', 'recurring', this.value)">
+                                            data-action="field" data-field="recurring" data-task-id="${safeId}">
                                         <option value="none" ${(!task.recurring || task.recurring === 'none') ? 'selected' : ''}>חד פעמי</option>
                                         <option value="daily" ${task.recurring === 'daily' ? 'selected' : ''}>יומי</option>
                                         <option value="weekly" ${task.recurring === 'weekly' ? 'selected' : ''}>שבועי</option>
@@ -969,7 +968,7 @@
                                     </select>
                                 </td>
                                 <td class="mobile-action-row">
-                                    <button class="btn-delete" onclick="deleteTask('${task.id}')" title="מחק משימה">🗑️ מחק</button>
+                                    <button class="btn-delete" data-action="delete-task" data-task-id="${safeId}" title="מחק משימה">🗑️ מחק</button>
                                 </td>
                             </tr>
                         `}).join('')}
@@ -980,10 +979,39 @@
         });
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
-        if (sessionStorage.getItem('is_authenticated') === 'true') {
-            unlockApp();
-        }
+    // האזנה מרוכזת (event delegation) לפעולות בלוח המשימות
+    const boardEl = document.getElementById('board');
+
+    boardEl.addEventListener('click', (e) => {
+        const el = e.target.closest('[data-action]');
+        if (!el || !boardEl.contains(el)) return;
+        const action = el.dataset.action;
+        if (action === 'add-task') openAddTaskModal(el.dataset.category);
+        else if (action === 'delete-category') deleteCategory(el.dataset.category);
+        else if (action === 'edit-task') openEditTaskModal(el.dataset.taskId);
+        else if (action === 'delete-task') deleteTask(el.dataset.taskId);
+    });
+
+    boardEl.addEventListener('change', (e) => {
+        const el = e.target.closest('[data-action]');
+        if (!el || !boardEl.contains(el)) return;
+        const action = el.dataset.action;
+        if (action === 'status') handleStatusChange(el.dataset.taskId, el.value);
+        else if (action === 'field') updateTaskField(el.dataset.taskId, el.dataset.field, el.value);
+    });
+
+    boardEl.addEventListener('dragstart', (e) => {
+        const row = e.target.closest('tr.draggable-row');
+        if (!row) return;
+        draggedTaskId = row.dataset.taskId;
+        e.dataTransfer.setData('text/plain', draggedTaskId);
+        row.classList.add('dragging');
+    });
+
+    boardEl.addEventListener('dragend', (e) => {
+        const row = e.target.closest('tr.draggable-row');
+        if (row) row.classList.remove('dragging');
+        document.querySelectorAll('.group-container').forEach(el => el.classList.remove('drag-over'));
     });
 
     // API מובנה ל-AI
