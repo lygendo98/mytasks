@@ -540,8 +540,10 @@
         const errorEl = document.getElementById('errorMsg');
         errorEl.style.display = 'none';
         const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: 'select_account' });
         firebase.auth().signInWithPopup(provider).catch((error) => {
             console.error("שגיאה בהתחברות:", error.message);
+            errorEl.style.color = 'red';
             errorEl.innerText = 'שגיאה בהתחברות: ' + error.message;
             errorEl.style.display = 'block';
         });
@@ -550,9 +552,14 @@
     firebase.auth().onAuthStateChanged((user) => {
         const login = document.getElementById('loginScreen');
         const app = document.getElementById('appContainer');
+        const errorEl = document.getElementById('errorMsg');
+
         if (user) {
-            login.style.display = 'none';
-            app.style.display = 'block';
+            app.style.display = 'none';
+            login.style.display = 'block';
+            errorEl.style.color = '#676879';
+            errorEl.innerText = 'מאמת הרשאות מול השרת...';
+            errorEl.style.display = 'block';
             startListening();
         } else {
             stopListening();
@@ -560,6 +567,9 @@
             categories = [];
             app.style.display = 'none';
             login.style.display = 'block';
+            if (errorEl.innerText === 'מאמת הרשאות מול השרת...') {
+                errorEl.style.display = 'none';
+            }
         }
     });
 
@@ -568,7 +578,10 @@
         activeRefs = [];
     }
 
-    function setSynced() {
+    function revealDashboard() {
+        document.getElementById('loginScreen').style.display = 'none';
+        document.getElementById('errorMsg').style.display = 'none';
+        document.getElementById('appContainer').style.display = 'block';
         const syncStatusEl = document.getElementById('syncStatus');
         if (syncStatusEl) {
             syncStatusEl.innerText = '🟢 מסונכרן בזמן אמת בענן';
@@ -578,10 +591,17 @@
 
     function handleListenError(error) {
         console.error("שגיאת קריאה מהענן:", error.message);
-        const syncStatusEl = document.getElementById('syncStatus');
-        if (syncStatusEl) {
-            syncStatusEl.innerText = '🔴 אין הרשאת גישה לנתונים';
-            syncStatusEl.style.color = '#cf1322';
+        stopListening();
+        tasks = [];
+        categories = [];
+        firebase.auth().signOut();
+        document.getElementById('appContainer').style.display = 'none';
+        document.getElementById('loginScreen').style.display = 'block';
+        const errorEl = document.getElementById('errorMsg');
+        if (errorEl) {
+            errorEl.style.color = 'red';
+            errorEl.innerText = '⛔ גישה נדחתה: חשבון Google זה אינו מורשה לצפות במערכת.';
+            errorEl.style.display = 'block';
         }
     }
 
@@ -592,16 +612,17 @@
         activeRefs = [categoriesRef, tasksRef];
 
         categoriesRef.on('value', (snapshot) => {
+            revealDashboard();
             const data = snapshot.val();
             categories = data || defaultCategories;
             if (!data) {
                 categoriesRef.set(defaultCategories);
             }
-            setSynced();
             renderApp();
         }, handleListenError);
 
         tasksRef.on('value', (snapshot) => {
+            revealDashboard();
             const tasksObj = snapshot.val() || {};
             // מנגנון הגנה: השלמת ערכי ברירת מחדל לכל משימה חיצונית שמגיעה ללא שדות מלאים
             tasks = Object.keys(tasksObj).map(key => {
@@ -617,7 +638,6 @@
                 };
             });
 
-            setSynced();
             renderApp();
         }, handleListenError);
     }
